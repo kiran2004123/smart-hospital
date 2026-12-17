@@ -9,6 +9,8 @@ from pydantic import BaseModel
 
 from agents.guardrails.safety import sanitize_output_no_diagnosis
 from agents.mcp_servers.hospital_mcp import (
+    bed_occupancy_tool,
+    get_encounter_tool,
     book_appointment_tool,
     check_lab_value_tool,
     check_pharmacy_safety_tool,
@@ -156,11 +158,23 @@ class TriageAssistantAgent(BaseHospitalAgent):
         passages = retrieve_kb_passages(query, category="triage")
         citations = [p["citation"] for p in passages]
         dept = "Dermatology" if "rash" in query.lower() or "skin" in query.lower() else "General Medicine"
+        vitals = context.get("vitals", {}) or {}
+        reasons = []
+        if float(vitals.get("spo2", 100)) < 92:
+            reasons.append(f"SpO2 {vitals['spo2']}%")
+        if float(vitals.get("heart_rate", vitals.get("hr", 80))) > 120:
+            reasons.append(f"heart rate {vitals.get('heart_rate', vitals.get('hr'))}")
+        if float(vitals.get("temp_c", vitals.get("temperature", 37))) >= 39.5:
+            reasons.append(f"temperature {vitals.get('temp_c', vitals.get('temperature'))}C")
+        if float(vitals.get("systolic_bp", 120)) < 90:
+            reasons.append(f"systolic BP {vitals['systolic_bp']}")
+        urgency = "Urgent (" + ", ".join(reasons) + ")" if reasons else ("Routine" if vitals else "Routine/Priority (no vitals recorded)")
         return AgentResponse(
             agent=self.name,
             autonomy_level=self.autonomy_level,
+            escalation=bool(reasons),
             message=(
-                f"[AI-Generated Triage Suggestion] Suggested urgency: Routine/Priority; Suggested department: {dept}. "
+                f"[AI-Generated Triage Suggestion] Suggested urgency: {urgency}; Suggested department: {dept}. "
                 "Disclaimer: This is not a medical diagnosis; a clinician must evaluate the patient."
             ),
             citations=citations,
@@ -174,13 +188,28 @@ class ClinicalDocumentationAgent(BaseHospitalAgent):
 
     def _execute(self, query: str, context: dict[str, Any]) -> AgentResponse:
         enc_id = context.get("encounter_id", "ENC-1001")
+        record = get_encounter_tool(enc_id, context.get("auth_header", ""))
+        if record:
+            vitals = ", ".join(f"{k}={v}" for k, v in record.get("vitals", {}).items()) or "not recorded"
+            summary = (
+                f"Presenting complaints: {record.get('complaints') or 'not recorded'}. Vitals: {vitals}. "
+                f"Diagnosis (recorded by clinician): {record.get('diagnosis') or 'not recorded'}. "
+                f"Plan: {record.get('plan') or 'not recorded'}. "
+                f"Allergies: {', '.join(record.get('allergies', [])) or 'none recorded'}."
+            )
+            message = f"[AI-Generated Draft Summary] {summary} Source [{enc_id}]. Pending doctor approval."
+        else:
+            summary = ""
+            message = (f"[AI-Generated Draft Summary] Source record [{enc_id}] could not be read with your access; "
+                       "a draft needs the encounter record. Pending doctor approval.")
         return AgentResponse(
             agent=self.name,
             autonomy_level=self.autonomy_level,
             needs_approval=True,
-            message=f"[AI-Generated Draft Summary] Draft discharge/encounter summary prepared from source record [{enc_id}]. Pending doctor approval.",
+            message=message,
             citations=[f"[{enc_id}]"],
-            proposed_action={"action": "save_summary_draft", "encounter_id": enc_id},
+            proposed_action={"action": "save_summary_draft", "encounter_id": enc_id, "summary": summary,
+                             "source_found": bool(record)},
         )
 
 
@@ -191,7 +220,14 @@ class LabResultsAgent(BaseHospitalAgent):
 
     def _execute(self, query: str, context: dict[str, Any]) -> AgentResponse:
         code = context.get("test_code", "K")
-        val = float(context.get("value", 6.5))
+        if context.get("value") is None:
+            return AgentResponse(
+                agent=self.name,
+                autonomy_level="L2",
+                message=f"No result value supplied for {code}; enter the lab result first so it can be checked.",
+                citations=["[kb-lab-guidance]"],
+            )
+        val = float(context["value"])
         res = check_lab_value_tool(code, val)
         if res.get("critical"):
             return AgentResponse(
@@ -201,7 +237,8 @@ class LabResultsAgent(BaseHospitalAgent):
                 escalation=True,
                 message=f"[CRITICAL LAB ALERT] {res['test']} = {val} {res['unit']}. Doctor notified; patient explanation draft awaits doctor approval.",
                 citations=[res["citation"]],
-                proposed_action={"action": "release_explanation", "test_code": code, "value": val},
+                proposed_action={"action": "release_explanation", "test_code": code, "value": val,
+                                 "explanation": f"Your {res['test']} result needs prompt review; your doctor will contact you."},
             )
         return AgentResponse(
             agent=self.name,
@@ -219,7 +256,12 @@ class PharmacySafetyAgent(BaseHospitalAgent):
 
     def _execute(self, query: str, context: dict[str, Any]) -> AgentResponse:
         drugs = context.get("drug_ids", ["DRG-001"])
-        allergies = context.get("allergies", ["penicillin"])
+        allergies = context.get("allergies")
+        allergy_source = "request"
+        if allergies is None:
+            record = get_encounter_tool(context.get("encounter_id", ""), context.get("auth_header", ""))
+            allergies = record.get("allergies", []) if record else []
+            allergy_source = "emr-service" if record else "none recorded"
         res = check_pharmacy_safety_tool(drugs, allergies)
         msg = "; ".join(res["warnings"]) if res["warnings"] else "No interaction or allergy conflicts detected."
         return AgentResponse(
@@ -228,7 +270,8 @@ class PharmacySafetyAgent(BaseHospitalAgent):
             needs_approval=bool(res["warnings"]),
             message=f"[AI-Generated Pharmacy Check] {msg}",
             citations=["[kb-drug-interactions]"] if res["warnings"] else [],
-            proposed_action={"safe": res["safe"], "warnings": res["warnings"]},
+            proposed_action={"action": "hold_prescription" if res["warnings"] else "none", "safe": res["safe"],
+                             "warnings": res["warnings"], "allergy_source": allergy_source},
         )
 
 
@@ -275,13 +318,20 @@ class OperationsAgent(BaseHospitalAgent):
     description = "Produces daily operations brief, occupancy, wait times, and surge warnings."
 
     def _execute(self, query: str, context: dict[str, Any]) -> AgentResponse:
-        occ = context.get("bed_occupancy", 0.85)
-        wait_min = context.get("opd_wait_min", 28)
-        surge = "SURGE WARNING: High occupancy & OPD wait." if occ >= 0.8 or wait_min >= 25 else "Operations nominal."
+        occ = context.get("bed_occupancy")
+        source = context.get("occupancy_source", "request")
+        if occ is None:
+            live = bed_occupancy_tool(context.get("auth_header", ""))
+            occ, source = (live["occupancy"], "bed-ward-service") if live else (0.0, "unavailable")
+        wait_min = context.get("opd_wait_min")
+        wait_txt = f"{wait_min}m" if wait_min is not None else "not measured"
+        surge = ("SURGE WARNING: High occupancy & OPD wait." if occ >= 0.8 or (wait_min or 0) >= 25
+                 else "Operations nominal.")
         return AgentResponse(
             agent=self.name,
             autonomy_level=self.autonomy_level,
-            message=f"[Operations Brief] Bed occupancy={occ*100:.0f}% (sh.beds.occupancy_ratio), OPD wait={wait_min}m (sh.opd.wait_ms). {surge}",
+            message=(f"[Operations Brief] Bed occupancy={occ*100:.0f}% (sh.beds.occupancy_ratio, source: {source}), "
+                     f"OPD wait={wait_txt} (sh.opd.wait_ms). {surge}"),
             citations=["metric:sh.beds.occupancy_ratio", "metric:sh.opd.wait_ms"],
         )
 

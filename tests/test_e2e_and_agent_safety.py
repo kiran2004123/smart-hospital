@@ -172,9 +172,17 @@ def test_e2e_scenarios_2_3_5_chains_memory_and_telemetry_privacy(caplog):
     assert chain.json()["chain"] == ["clinical_docs", "billing_insurance", "notification"]
     assert chain.json()["notification"]["channel"] == "email"
 
+    # Operations brief reads live occupancy: fill Ward-A, then the surge warning must come from real data
+    from services.bed_ward.app.main import app as bed_app
+    bed_c = TestClient(bed_app)
+    for i in range(1, 6):
+        assert bed_c.put(f"/v1/beds/WARD-A-B{i}", json={"status": "occupied", "patient_id": f"PAT-90{i}"}, headers=adm_h).status_code == 200
     brief = orc.post("/v1/agent/chains/operations-brief", headers=adm_h)
     assert brief.status_code == 200
+    assert brief.json()["fanout"]["occupancy"]["source"] == "bed-ward-service"
     assert "SURGE WARNING" in brief.json()["brief"]["message"]
+    for i in range(1, 6):
+        bed_c.put(f"/v1/beds/WARD-A-B{i}", json={"status": "available"}, headers=adm_h)
 
     # Verify zero PII leaked into captured structured telemetry logs
     joined_logs = "\n".join(caplog.messages)

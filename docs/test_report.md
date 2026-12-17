@@ -3,7 +3,8 @@
 - **GitHub Repository:** https://github.com/kiran2004123/smart-hospital
 
 ## 1. Automated Pytest Suite (`pytest -q`)
-- **Total Passed:** **488 / 488** (0 failed, 0 warnings) — includes `test_claude_fixes.py` verifying W3C `traceparent` propagation, live Concierge slot-free check & booking persistence, post-approval `execute` node + per-agent role enforcement, cancel/reschedule patient scope, default `JWT_SECRET` startup refusal, and real event latency measurement.
+- **Total Passed:** **497 / 497** (0 failed, 0 warnings) — includes `test_claude_fixes.py` verifying W3C `traceparent` propagation, live Concierge slot-free check & booking persistence, post-approval `execute` node + per-agent role enforcement, cancel/reschedule patient scope, default `JWT_SECRET` startup refusal, and real event latency measurement; and `test_platform_hardening.py` verifying event retries (3 deliveries) then dead-letter, recovery on retry, outbox rows kept pending while the broker is down, service-client retries + circuit breaker opening, approved summary written to the EMR by the execute step, rejected actions not executed, pharmacy agent reading allergies from the EMR, vitals-based triage urgency, and the token-protected Alertmanager receiver.
+- **Live broker check (Redis 7, Redis Streams):** event published before the consumer started was delivered; failing handler retried at deliveries 1, 2, 3 then moved to `sh:dlq:BadEvent`; publishing with the broker down returned `False` so the outbox row stayed pending.
 - **Acceptance Tests (`tests/test_acceptance_t1_to_t9.py`):**
   - `T1` 20 parallel bookings for same slot: **1 succeeded (`201`), 19 returned `409 DB_CONFLICT`**
   - `T2` Patient A requesting Patient B's record: **`403 AUTH_FORBIDDEN`** + `access.denied` audit record

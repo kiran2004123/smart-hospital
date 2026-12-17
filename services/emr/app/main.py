@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from common.auth import CurrentUser, enforce_patient_scope, require_role
 from common.db import AuditRecord, Base, create_db_session_factory, get_db_dep
 from common.errors import ErrorCode, PlatformError
-from common.events import consume_idempotently, enqueue_outbox, event_bus, relay_outbox
+from common.events import consume_idempotently, enqueue_outbox, event_bus, relay_outbox, start_outbox_relay
 from common.logging import pseudonymise_patient_id
 from common.service_factory import create_service_app
 from common.telemetry import SH_PRESCRIPTIONS_ISSUED
@@ -47,6 +47,7 @@ class PrescriptionModel(Base):
 
 Base.metadata.create_all(bind=engine)
 app = create_service_app(SERVICE_NAME, title="Smart Hospital EMR Service")
+start_outbox_relay(SessionLocal, SERVICE_NAME)  # publishes rows left pending while the broker was down
 
 
 def _on_checked_in(envelope: dict) -> None:
@@ -199,6 +200,31 @@ def issue_prescription(
     relay_outbox(db, SERVICE_NAME)
     SH_PRESCRIPTIONS_ISSUED.inc()
     return {"prescription_id": prx_id, "items": req.items}
+
+
+class ApprovedSummaryRequest(BaseModel):
+    summary: str
+    source: str = "clinical_docs_agent"
+
+
+@app.post("/v1/encounters/{encounter_id}/summary", status_code=201)
+def save_approved_summary(
+    encounter_id: str,
+    req: ApprovedSummaryRequest,
+    user: CurrentUser = Depends(require_role("doctor")),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Store an AI-drafted summary only after a doctor approved it (called by the orchestrator execute step)."""
+    row = db.query(EncounterModel).filter(EncounterModel.encounter_id == encounter_id).first()
+    if not row:
+        raise PlatformError(404, ErrorCode.NOT_FOUND, "Encounter not found")
+    history = json.loads(row.notes_history_json)
+    history.append({"author": user.user_id, "ts": datetime.now(timezone.utc).isoformat(), "type": "approved_summary",
+                    "source": req.source, "summary": req.summary})
+    row.notes_history_json = json.dumps(history)
+    db.add(AuditRecord(actor_id=user.user_id, actor_role=user.role, action="emr.summary.approved", resource_type="encounter", resource_id=encounter_id, patient_ref=pseudonymise_patient_id(row.patient_id)))
+    db.commit()
+    return {"encounter_id": encounter_id, "saved": True, "entries": len(history)}
 
 
 @app.post("/v1/encounters/{encounter_id}/close")

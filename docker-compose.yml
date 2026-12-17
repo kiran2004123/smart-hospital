@@ -12,11 +12,11 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
 
   redis:
     image: redis:7-alpine
-    ports: ["6379:6379"]
+    ports: ["127.0.0.1:6379:6379"]
 
   jaeger:
     image: jaegertracing/all-in-one:latest
@@ -101,7 +101,7 @@ services:
 
   notification-service:
     build: { context: ., args: { SERVICE_MODULE: "services.notification.app.main:app", PORT: "8010" } }
-    environment: { SERVICE_NAME: notification-service, PORT: "8010", REDIS_URL: "redis://redis:6379/0", DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/notification_db", JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}", OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4317" }
+    environment: { SERVICE_NAME: notification-service, PORT: "8010", REDIS_URL: "redis://redis:6379/0", DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/notification_db", JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}", ALERT_WEBHOOK_TOKEN: "${ALERT_WEBHOOK_TOKEN:?Set ALERT_WEBHOOK_TOKEN in .env}", OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4317" }
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_started }
@@ -128,9 +128,11 @@ services:
     ports: ["9093:9093"]
     volumes:
       - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    secrets: [alert_webhook_token]
+    depends_on: [notification-service]
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.17.0
     ports: ["9090:9090"]
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
@@ -138,12 +140,16 @@ services:
     depends_on: [alertmanager]
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:13.4.0
     ports: ["3000:3000"]
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Set GRAFANA_PASSWORD in .env}
       GF_AUTH_ANONYMOUS_ENABLED: "false"
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
     depends_on: [prometheus]
+
+secrets:
+  alert_webhook_token:
+    environment: ALERT_WEBHOOK_TOKEN

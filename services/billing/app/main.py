@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from common.auth import CurrentUser, enforce_patient_scope, require_role
 from common.db import Base, create_db_session_factory, get_db_dep
 from common.errors import ErrorCode, PlatformError
-from common.events import consume_idempotently, enqueue_outbox, event_bus, relay_outbox
+from common.events import consume_idempotently, enqueue_outbox, event_bus, relay_outbox, start_outbox_relay
 from common.service_factory import create_service_app
 from common.telemetry import SH_INVOICES_GENERATED
 
@@ -41,6 +41,7 @@ class InvoiceModel(Base):
 
 Base.metadata.create_all(bind=engine)
 app = create_service_app(SERVICE_NAME, title="Smart Hospital Billing and Insurance Service")
+start_outbox_relay(SessionLocal, SERVICE_NAME)  # publishes rows left pending while the broker was down
 
 
 def _add_charge_from_event(envelope: dict, category: str, desc: str, amount: float) -> None:

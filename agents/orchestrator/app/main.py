@@ -1,6 +1,8 @@
 """LangGraph Orchestrator Agent with guardrails, A2A routing, human approval interrupt, and audit."""
 from __future__ import annotations
 
+import logging
+
 import uuid
 from typing import Any, TypedDict
 
@@ -15,6 +17,7 @@ from agents.guardrails.safety import (
     detect_prompt_injection,
     detect_red_flags,
 )
+from agents.mcp_servers.hospital_mcp import bed_occupancy_tool, low_stock_tool, save_summary_tool, send_notification_tool
 from agents.specialized import AGENTS
 from common.auth import CurrentUser, get_current_user, require_role
 from common.errors import ErrorCode, PlatformError
@@ -43,6 +46,8 @@ class OrchestratorState(TypedDict, total=False):
     approved: bool | None
     executed: bool
     execution_result: dict[str, Any]
+    approver_auth: str
+    approver_id: str
     audit_recorded: bool
 
 
@@ -126,7 +131,25 @@ def execute_node(state: OrchestratorState) -> OrchestratorState:
     if not state.get("approved"):
         return {"executed": False, "execution_result": {"status": "rejected"}}
     agent_name = state.get("target_agent", "")
-    proposed = state.get("response", {}).get("proposed_action", {})
+    proposed = state.get("response", {}).get("proposed_action", {}) or {}
+    auth = state.get("approver_auth", "")
+    action = proposed.get("action", "")
+    try:
+        # the action runs with the approver's own token, so the target service checks their role again
+        if agent_name == "clinical_docs" and action == "save_summary_draft" and proposed.get("summary"):
+            outcome = save_summary_tool(proposed["encounter_id"], proposed["summary"], auth)
+        elif agent_name == "lab_results" and action == "release_explanation" and state.get("patient_id"):
+            outcome = send_notification_tool(state["patient_id"], proposed.get("explanation", "Your lab result is ready."),
+                                             "lab_explanation", auth)
+        elif agent_name == "pharmacy_safety" and action == "hold_prescription" and state.get("patient_id"):
+            outcome = send_notification_tool(state["patient_id"], "Your prescription is on hold for a pharmacist review.",
+                                             "prescription_hold", auth)
+        else:
+            outcome = {"status": "recorded", "note": "no service call needed for this action"}
+    except Exception as exc:
+        log_event(app.state.logger, "agent.action_failed", logging.ERROR, user_role=state.get("user_role"),
+                  operation=f"execute:{agent_name}", audit=True, details={"error": str(exc)[:200]})
+        return {"executed": False, "execution_result": {"status": "failed", "agent": agent_name, "error": str(exc)[:200]}}
     log_event(
         app.state.logger,
         "agent.action_executed",
@@ -136,7 +159,8 @@ def execute_node(state: OrchestratorState) -> OrchestratorState:
         audit=True,
         details={"proposed_action": proposed},
     )
-    return {"executed": True, "execution_result": {"status": "executed", "agent": agent_name, "action": proposed}}
+    return {"executed": True, "execution_result": {"status": "executed", "agent": agent_name, "action": action,
+                                                   "service_result": outcome, "approved_by": state.get("approver_id")}}
 
 
 def audit_node(state: OrchestratorState) -> OrchestratorState:
@@ -250,7 +274,8 @@ def decide_approval(
         )
         raise PlatformError(403, ErrorCode.AUTH_FORBIDDEN, f"Role '{user.role}' cannot approve '{agent_name}' actions")
     SH_AGENT_APPROVALS.labels(agent_name, "approved" if req.approved else "rejected").inc()
-    orchestrator_graph.update_state(config, {"approved": req.approved})
+    orchestrator_graph.update_state(config, {"approved": req.approved, "approver_id": user.user_id,
+                                             "approver_auth": request.headers.get("authorization", "")})
     final = orchestrator_graph.invoke(None, config=config)
     return {
         "thread_id": thread_id,
@@ -319,18 +344,23 @@ def sequential_discharge_chain(
 
 @app.post("/v1/agent/chains/operations-brief")
 def parallel_operations_brief(
+    request: Request,
     _user: CurrentUser = Depends(require_role("administrator", "sre")),
 ) -> dict:
-    """Parallel fan-out (Section 5.2) across occupancy, wait-times, and stock metrics."""
+    """Parallel fan-out (Section 5.2): live occupancy from bed-ward-service and stock from pharmacy-service."""
     from concurrent.futures import ThreadPoolExecutor
 
+    auth = request.headers.get("authorization", "")
     tasks = {
-        "occupancy": lambda: {"ward": "Ward-A", "occupancy": 0.85, "metric": "sh.beds.occupancy_ratio"},
-        "waiting_times": lambda: {"avg_opd_wait_min": 28, "metric": "sh.opd.wait_ms"},
-        "stock_alerts": lambda: {"low_stock_items": ["DRG-004"], "metric": "sh.pharmacy.stock_low"},
+        "occupancy": lambda: bed_occupancy_tool(auth) or {"occupancy": None, "source": "unavailable"},
+        "stock_alerts": lambda: low_stock_tool(auth) or {"low_stock_items": [], "source": "unavailable"},
     }
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         futs = {k: pool.submit(fn) for k, fn in tasks.items()}
         fanout = {k: f.result() for k, f in futs.items()}
-    brief = AGENTS["operations"].run("Daily operations brief", {"bed_occupancy": fanout["occupancy"]["occupancy"], "opd_wait_min": fanout["waiting_times"]["avg_opd_wait_min"]})
+    ctx = {"auth_header": auth}
+    if fanout["occupancy"].get("occupancy") is not None:
+        ctx["bed_occupancy"] = fanout["occupancy"]["occupancy"]
+        ctx["occupancy_source"] = fanout["occupancy"]["source"]
+    brief = AGENTS["operations"].run("Daily operations brief", ctx)
     return {"fanout": fanout, "brief": brief.model_dump()}

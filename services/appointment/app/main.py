@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from common.auth import CurrentUser, enforce_patient_scope, require_role
 from common.db import Base, create_db_session_factory, get_db_dep
 from common.errors import ErrorCode, PlatformError
-from common.events import enqueue_outbox, relay_outbox
+from common.events import enqueue_outbox, relay_outbox, start_outbox_relay
 from common.service_factory import create_service_app
 from common.telemetry import SH_APPOINTMENTS_BOOKED
 
@@ -46,6 +46,7 @@ class WaitingListModel(Base):
 
 Base.metadata.create_all(bind=engine)
 app = create_service_app(SERVICE_NAME, title="Smart Hospital Appointment Service")
+start_outbox_relay(SessionLocal, SERVICE_NAME)  # publishes rows left pending while the broker was down
 
 
 def get_db():

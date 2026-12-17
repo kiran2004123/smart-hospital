@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from common.auth import CurrentUser, require_role
 from common.db import AuditRecord, Base, create_db_session_factory, get_db_dep
 from common.errors import ErrorCode, PlatformError
-from common.events import consume_idempotently, enqueue_outbox, event_bus, relay_outbox
+from common.events import consume_idempotently, enqueue_outbox, event_bus, relay_outbox, start_outbox_relay
 from common.logging import pseudonymise_patient_id
 from common.service_factory import create_service_app
 from common.telemetry import SH_PHARMACY_STOCK_LOW
@@ -53,6 +53,7 @@ def _seed_drugs() -> None:
 
 _seed_drugs()
 app = create_service_app(SERVICE_NAME, title="Smart Hospital Pharmacy and Inventory Service")
+start_outbox_relay(SessionLocal, SERVICE_NAME)  # publishes rows left pending while the broker was down
 
 
 def _on_prescription_issued(envelope: dict) -> None:

@@ -12,11 +12,13 @@ from opentelemetry import propagate
 
 from common.auth import decode_access_token
 from common.errors import ErrorCode, PlatformError
+from common.resilience import CircuitBreaker, with_retry_and_timeout
 from common.logging import trace_id_ctx
 from common.service_factory import create_service_app
 
 SERVICE_NAME = "api-gateway"
 app = create_service_app(SERVICE_NAME, title="Smart Hospital API Gateway")
+_BREAKERS: dict[str, CircuitBreaker] = {}  # one breaker per downstream service
 
 ROUTE_MAP = {
     "/v1/auth": os.getenv("IDENTITY_URL", "http://identity-service:8001"),
@@ -120,6 +122,17 @@ async def gateway_proxy(full_path: str, request: Request) -> Response:
     if request.url.query:
         url = f"{url}?{request.url.query}"
     body = await request.body()
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.request(request.method, url, headers=headers, content=body)
+    breaker = _BREAKERS.setdefault(target_base, CircuitBreaker(failure_threshold=5, reset_timeout_s=30.0))
+
+    async def _forward() -> httpx.Response:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            r = await client.request(request.method, url, headers=headers, content=body)
+        if r.status_code in (502, 503, 504):
+            raise httpx.TransportError(f"upstream {r.status_code}")
+        return r
+
+    # breaker open -> 503 straight away; GET is safe to repeat so it is retried with backoff,
+    # writes are sent once (no double booking)
+    resp = await with_retry_and_timeout(_forward, retries=2 if request.method == "GET" else 0,
+                                        timeout_s=15.0, breaker=breaker)
     return Response(content=resp.content, status_code=resp.status_code, media_type=resp.headers.get("content-type"))

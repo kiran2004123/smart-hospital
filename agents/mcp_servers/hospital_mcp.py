@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from common.logging import correlation_id_ctx, trace_id_ctx
+from common.service_client import call_service
 from data.seed_synthetic import DRUGS, LAB_TESTS
 
 try:
@@ -148,6 +149,61 @@ def check_lab_value_tool(test_code: str, value: float) -> dict[str, Any]:
     return {"known": True, "test": ref["name"], "value": value, "unit": ref["unit"], "abnormal": abnormal, "critical": critical, "citation": "[kb-lab-guidance]"}
 
 
+def get_encounter_tool(encounter_id: str, auth_header: str = "") -> dict[str, Any] | None:
+    """Read an encounter from emr-service with the caller's own token (the service enforces role and patient scope)."""
+    if not auth_header or not encounter_id:
+        return None
+    r = call_service("emr", "GET", f"/v1/encounters/{encounter_id}", auth_header=auth_header)
+    return r.json() if r.status_code == 200 else None
+
+
+def bed_occupancy_tool(auth_header: str = "") -> dict[str, Any] | None:
+    """Live bed occupancy from bed-ward-service."""
+    if not auth_header:
+        return None
+    r = call_service("bed", "GET", "/v1/beds", auth_header=auth_header)
+    if r.status_code != 200:
+        return None
+    beds = r.json()
+    occupied = sum(1 for b in beds if b["status"] == "occupied")
+    return {"total": len(beds), "occupied": occupied, "occupancy": (occupied / len(beds)) if beds else 0.0,
+            "source": "bed-ward-service"}
+
+
+def low_stock_tool(auth_header: str = "") -> dict[str, Any] | None:
+    """Drugs at or below their reorder level, from pharmacy-service."""
+    if not auth_header:
+        return None
+    r = call_service("pharmacy", "GET", "/v1/stock", auth_header=auth_header)
+    if r.status_code != 200:
+        return None
+    low = [d["drug_id"] for d in r.json() if d["stock"] <= d["reorder_level"]]
+    return {"low_stock_items": low, "source": "pharmacy-service"}
+
+
+def save_summary_tool(encounter_id: str, summary: str, auth_header: str) -> dict[str, Any]:
+    """Write a doctor-approved summary to the EMR (only called after approval)."""
+    r = call_service("emr", "POST", f"/v1/encounters/{encounter_id}/summary",
+                     auth_header=auth_header, json={"summary": summary})
+    if r.status_code >= 400:
+        raise ValueError(f"emr-service refused the summary: HTTP {r.status_code}")
+    return r.json()
+
+
+def send_notification_tool(patient_id: str, message: str, template: str, auth_header: str, channel: str = "sms") -> dict[str, Any]:
+    """Send a patient message through notification-service (only called after approval)."""
+    r = call_service("notification", "POST", "/v1/notifications", auth_header=auth_header,
+                     json={"patient_id": patient_id, "channel": channel, "template": template, "message": message})
+    if r.status_code >= 400:
+        raise ValueError(f"notification-service refused the message: HTTP {r.status_code}")
+    return r.json()
+
+
 if mcp is not None:
+    mcp.tool()(get_encounter_tool)
+    mcp.tool()(bed_occupancy_tool)
+    mcp.tool()(low_stock_tool)
+    mcp.tool()(save_summary_tool)
+    mcp.tool()(send_notification_tool)
     mcp.tool()(search_slots_tool)
     mcp.tool()(book_appointment_tool)
