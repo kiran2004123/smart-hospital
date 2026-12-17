@@ -1,0 +1,7 @@
+{
+  "name": "billing_insurance",
+  "description": "Pre-checks insurance claims and explains bills in plain language.",
+  "autonomy_level": "L2",
+  "protocol": "A2A/1.0",
+  "endpoint": "/a2a/billing_insurance/tasks"
+}

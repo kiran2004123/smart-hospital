@@ -1,0 +1,30 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager:9093
+
+rule_files:
+  - /etc/prometheus/alert_rules.yml
+
+scrape_configs:
+  - job_name: smart-hospital
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - api-gateway:8000
+          - identity-service:8001
+          - patient-service:8002
+          - doctor-staff-service:8003
+          - appointment-service:8004
+          - emr-service:8005
+          - lab-service:8006
+          - pharmacy-service:8007
+          - billing-service:8008
+          - bed-ward-service:8009
+          - notification-service:8010
+          - orchestrator-agent:8020

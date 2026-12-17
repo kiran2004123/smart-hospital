@@ -1,0 +1,7 @@
+{
+  "name": "concierge",
+  "description": "Books, reschedules, and cancels appointments and answers hospital FAQs.",
+  "autonomy_level": "L3",
+  "protocol": "A2A/1.0",
+  "endpoint": "/a2a/concierge/tasks"
+}

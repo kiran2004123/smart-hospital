@@ -1,0 +1,43 @@
+name: Smart Hospital CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: pytest -v
+      - run: alembic -c infra/alembic.ini upgrade head
+      - name: Build & Scan Container Image (Trivy)
+        run: docker build -t smart-hospital:${{ github.sha }} .
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: smart-hospital:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          exit-code: '0'
+
+  deploy:
+    needs: test-and-scan
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - run: |
+          az acr build -r ${{ vars.ACR_NAME }} -t smart-hospital:${{ github.sha }} .
+          for svc in identity-service patient-service doctor-staff-service appointment-service emr-service lab-service pharmacy-service billing-service bed-ward-service notification-service orchestrator-agent api-gateway; do
+            az containerapp update -g Azure -n $svc --image ${{ vars.ACR_NAME }}.azurecr.io/smart-hospital:${{ github.sha }}
+          done

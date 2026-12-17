@@ -1,0 +1,64 @@
+{
+  "version": "Notebook/1.0",
+  "items": [
+    {
+      "type": 1,
+      "content": { "json": "# Smart Hospital Platform — Azure Workbooks (Section 7.6)" }
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AppRequests | where TimeGenerated > ago(24h) | summarize total = count(), failed = countif(Success == false), p95_ms = percentile(DurationMs, 95) by AppRoleName",
+        "size": 0,
+        "title": "1. Platform & API Performance (RED + p95)",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      }
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AppMetrics | where Name in ('sh.appointments.booked', 'sh.opd.wait_ms', 'sh.lab.turnaround_ms', 'sh.beds.occupancy_ratio') | summarize avg(Sum / ItemCount) by Name, bin(TimeGenerated, 15m)",
+        "size": 0,
+        "title": "3. Clinical Operations",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      }
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AppMetrics | where Name in ('sh.events.published', 'sh.events.consumed', 'sh.events.dead_lettered') | summarize sum(Sum) by Name, bin(TimeGenerated, 15m)",
+        "size": 0,
+        "title": "4. Messaging and Workflow",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      }
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AppMetrics | where Name in ('sh.agent.runs', 'sh.agent.guardrail_blocks', 'sh.agent.approvals', 'sh.llm.tokens') | summarize total = sum(Sum) by Name, tostring(Properties.agent)",
+        "size": 0,
+        "title": "5. Agents and LLM",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      }
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AppTraces | where Message has 'access.denied' | summarize count() by tostring(Properties.user_role), AppRoleName",
+        "size": 0,
+        "title": "6. Security and Audit",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      }
+    }
+  ]
+}

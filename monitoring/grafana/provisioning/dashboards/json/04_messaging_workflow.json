@@ -1,0 +1,123 @@
+{
+  "uid": "sh-messaging",
+  "title": "4. Messaging and Workflow",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Events Published",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(sh_events_published_total[5m])) by (event_type)",
+          "legendFormat": "{{service}} {{agent}} {{event_type}} {{reason}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Events Consumed",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(sh_events_consumed_total[5m])) by (event_type)",
+          "legendFormat": "{{service}} {{agent}} {{event_type}} {{reason}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Dead-Lettered Events",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(sh_events_dead_lettered_total) by (event_type, service)",
+          "legendFormat": "{{service}} {{agent}} {{event_type}} {{reason}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "gauge",
+      "title": "SLO: Event Delivery Without DLQ >= 99.9%",
+      "gridPos": {
+        "x": 8,
+        "y": 8,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(1 - (sum(sh_events_dead_lettered_total) / clamp_min(sum(sh_events_published_total), 1))) * 100",
+          "legendFormat": "{{service}} {{agent}} {{event_type}} {{reason}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Event End-to-End Latency p95 (ms)",
+      "gridPos": {
+        "x": 16,
+        "y": 8,
+        "w": 8,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum(rate(sh_events_latency_ms_bucket[5m])) by (le, event_type))",
+          "legendFormat": "{{service}} {{agent}} {{event_type}} {{reason}}"
+        }
+      ]
+    }
+  ]
+}

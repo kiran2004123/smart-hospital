@@ -1,0 +1,86 @@
+groups:
+  - name: smart_hospital_alerts
+    rules:
+      # 1. Service down (Sev 1)
+      - alert: ServiceDown
+        expr: up{job="smart-hospital"} == 0
+        for: 1m
+        labels: { severity: sev1 }
+        annotations: { summary: "Service {{ $labels.instance }} is down", runbook: "monitoring/runbook.md" }
+
+      # 2. High failure rate (Sev 2)
+      - alert: HighFailureRate
+        expr: sum(rate(http_requests_total{status=~"5.."}[5m])) by (service) / sum(rate(http_requests_total[5m])) by (service) > 0.05
+        for: 5m
+        labels: { severity: sev2 }
+        annotations: { summary: "5xx failure rate > 5% on {{ $labels.service }}" }
+
+      # 3. Booking latency (Sev 3)
+      - alert: BookingLatencyHigh
+        expr: histogram_quantile(0.95, sum(rate(http_request_duration_ms_bucket{route="/v1/appointments"}[10m])) by (le)) > 800
+        for: 10m
+        labels: { severity: sev3 }
+        annotations: { summary: "Booking p95 latency > 800ms" }
+
+      # 4. Dead-letter messages (Sev 2)
+      - alert: DeadLetterMessages
+        expr: increase(sh_events_dead_lettered_total[10m]) > 5
+        for: 1m
+        labels: { severity: sev2 }
+        annotations: { summary: "Dead-lettered events > 5 in 10m on {{ $labels.service }}" }
+
+      # 5. Event backlog (Sev 2)
+      - alert: EventBacklogHigh
+        expr: histogram_quantile(0.95, sum(rate(sh_events_latency_ms_bucket[5m])) by (le, event_type)) > 120000
+        for: 2m
+        labels: { severity: sev2 }
+        annotations: { summary: "Event end-to-end latency > 2m for {{ $labels.event_type }}" }
+
+      # 6. Critical lab alert late (Sev 1)
+      - alert: CriticalLabAlertLate
+        expr: increase(sh_lab_critical_alerts_total{status="late"}[5m]) > 0
+        for: 1m
+        labels: { severity: sev1 }
+        annotations: { summary: "CriticalLabValueDetected not acknowledged within SLO target" }
+
+      # 7. Container instability (Sev 2)
+      - alert: ContainerInstability
+        expr: resets(process_start_time_seconds[15m]) > 3
+        for: 1m
+        labels: { severity: sev2 }
+        annotations: { summary: "Container {{ $labels.instance }} restarted > 3 times in 15m" }
+
+      # 8. Database pressure (Sev 3)
+      - alert: DatabasePressureHigh
+        expr: rate(process_cpu_seconds_total[1m]) > 0.85
+        for: 10m
+        labels: { severity: sev3 }
+        annotations: { summary: "High CPU / database pressure on {{ $labels.instance }}" }
+
+      # 9. LLM throttling (Sev 3)
+      - alert: LLMThrottling
+        expr: increase(sh_llm_errors_total{code="429"}[10m]) > 5
+        for: 1m
+        labels: { severity: sev3 }
+        annotations: { summary: "Azure OpenAI 429 rate-limit errors detected" }
+
+      # 10. Guardrail spike (Sev 3)
+      - alert: GuardrailSpike
+        expr: increase(sh_agent_guardrail_blocks_total[15m]) > 10
+        for: 1m
+        labels: { severity: sev3 }
+        annotations: { summary: "Agent guardrail blocks spiked" }
+
+      # 11. Suspicious access (Sev 2)
+      - alert: SuspiciousAccess
+        expr: increase(sh_auth_failures_total[5m]) > 10
+        for: 1m
+        labels: { severity: sev2 }
+        annotations: { summary: "More than 10 auth/403 failures in 5m on {{ $labels.service }}" }
+
+      # 12. Token or cost budget (Sev 3)
+      - alert: TokenCostBudgetHigh
+        expr: sum(increase(sh_llm_tokens_total[24h])) > 100000
+        for: 1m
+        labels: { severity: sev3 }
+        annotations: { summary: "Daily LLM token usage exceeded budget threshold (100k)" }

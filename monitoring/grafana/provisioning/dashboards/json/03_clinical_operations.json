@@ -1,0 +1,101 @@
+{
+  "uid": "sh-clinical-ops",
+  "title": "3. Clinical Operations",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Appointments Booked",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(sh_appointments_booked_total) by (channel, department)",
+          "legendFormat": "{{service}} {{agent}} {{event_type}} {{reason}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Critical Lab Alerts",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(sh_lab_critical_alerts_total) by (status)",
+          "legendFormat": "{{service}} {{agent}} {{event_type}} {{reason}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "gauge",
+      "title": "Bed Occupancy Ratio by Ward",
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sh_beds_occupancy_ratio",
+          "legendFormat": "{{service}} {{agent}} {{event_type}} {{reason}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Prescriptions & Low Stock Alerts",
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(sh_prescriptions_issued_total) or sum(sh_pharmacy_stock_low_total)",
+          "legendFormat": "{{service}} {{agent}} {{event_type}} {{reason}}"
+        }
+      ]
+    }
+  ]
+}

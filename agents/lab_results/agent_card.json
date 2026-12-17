@@ -1,0 +1,7 @@
+{
+  "name": "lab_results",
+  "description": "Flags abnormal/critical lab results and drafts patient-friendly explanations for doctor release.",
+  "autonomy_level": "L2/L3",
+  "protocol": "A2A/1.0",
+  "endpoint": "/a2a/lab_results/tasks"
+}

@@ -1,0 +1,139 @@
+{
+  "envelope_schema": {
+    "required": [
+      "event_id",
+      "event_type",
+      "event_version",
+      "occurred_at",
+      "producer",
+      "correlation_id",
+      "traceparent",
+      "patient_ref",
+      "data"
+    ],
+    "privacy_rule": "patient_ref uses keyed HMAC; zero PII/PHI free text in events"
+  },
+  "catalogue": [
+    {
+      "event_type": "PatientRegistered",
+      "producer": "patient-service",
+      "consumers": [
+        "billing",
+        "emr",
+        "notification"
+      ]
+    },
+    {
+      "event_type": "AppointmentBooked",
+      "producer": "appointment-service",
+      "consumers": [
+        "notification",
+        "doctor_staff",
+        "operations-agent"
+      ]
+    },
+    {
+      "event_type": "AppointmentRescheduled",
+      "producer": "appointment-service",
+      "consumers": [
+        "notification"
+      ]
+    },
+    {
+      "event_type": "AppointmentCancelled",
+      "producer": "appointment-service",
+      "consumers": [
+        "notification"
+      ]
+    },
+    {
+      "event_type": "PatientCheckedIn",
+      "producer": "appointment-service",
+      "consumers": [
+        "emr",
+        "operations-agent"
+      ]
+    },
+    {
+      "event_type": "LabOrdered",
+      "producer": "emr-service",
+      "consumers": [
+        "lab"
+      ]
+    },
+    {
+      "event_type": "LabResultReady",
+      "producer": "lab-service",
+      "consumers": [
+        "emr",
+        "billing",
+        "lab-results-agent"
+      ]
+    },
+    {
+      "event_type": "CriticalLabValueDetected",
+      "producer": "lab-service",
+      "consumers": [
+        "notification",
+        "lab-results-agent"
+      ]
+    },
+    {
+      "event_type": "PrescriptionIssued",
+      "producer": "emr-service",
+      "consumers": [
+        "pharmacy",
+        "pharmacy-safety-agent"
+      ]
+    },
+    {
+      "event_type": "MedicationDispensed",
+      "producer": "pharmacy-service",
+      "consumers": [
+        "billing",
+        "emr"
+      ]
+    },
+    {
+      "event_type": "StockBelowReorderLevel",
+      "producer": "pharmacy-service",
+      "consumers": [
+        "notification",
+        "operations-agent"
+      ]
+    },
+    {
+      "event_type": "EncounterClosed",
+      "producer": "emr-service",
+      "consumers": [
+        "billing",
+        "clinical-docs-agent"
+      ]
+    },
+    {
+      "event_type": "PatientAdmitted",
+      "producer": "bed-ward-service",
+      "consumers": [
+        "billing",
+        "emr",
+        "notification"
+      ]
+    },
+    {
+      "event_type": "PatientDischarged",
+      "producer": "bed-ward-service",
+      "consumers": [
+        "billing",
+        "emr",
+        "notification"
+      ]
+    },
+    {
+      "event_type": "InvoiceGenerated",
+      "producer": "billing-service",
+      "consumers": [
+        "notification"
+      ]
+    }
+  ]
+}

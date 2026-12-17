@@ -1,0 +1,57 @@
+{
+  "uid": "sh-security-audit",
+  "title": "6. Security and Audit",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Auth & 403 Failures by Reason",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(sh_auth_failures_total) by (reason, service)",
+          "legendFormat": "{{service}} {{agent}} {{event_type}} {{reason}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "401 / 403 HTTP Responses",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(http_requests_total{status=~\"401|403\"}[5m])) by (service, status)",
+          "legendFormat": "{{service}} {{agent}} {{event_type}} {{reason}}"
+        }
+      ]
+    }
+  ]
+}

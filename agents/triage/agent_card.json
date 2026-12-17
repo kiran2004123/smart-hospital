@@ -1,0 +1,7 @@
+{
+  "name": "triage",
+  "description": "Suggests urgency and department from symptoms; never diagnoses.",
+  "autonomy_level": "L1",
+  "protocol": "A2A/1.0",
+  "endpoint": "/a2a/triage/tasks"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "operations",
+  "description": "Produces daily operations brief, occupancy, wait times, and surge warnings.",
+  "autonomy_level": "L1",
+  "protocol": "A2A/1.0",
+  "endpoint": "/a2a/operations/tasks"
+}

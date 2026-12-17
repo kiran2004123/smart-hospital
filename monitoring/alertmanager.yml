@@ -1,0 +1,15 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: smarthospital-oncall
+  group_by: ["alertname", "severity"]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+
+receivers:
+  - name: smarthospital-oncall
+    webhook_configs:
+      - url: "http://api-gateway:8000/health"
+        send_resolved: true

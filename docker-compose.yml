@@ -1,0 +1,149 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-postgres}
+      POSTGRES_DB: smarthospital
+    volumes:
+      - ./infra/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports: ["5432:5432"]
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+
+  api-gateway:
+    build: { context: ., args: { SERVICE_MODULE: "gateway.app.main:app", PORT: "8000" } }
+    ports: ["8000:8000"]
+    environment:
+      SERVICE_NAME: api-gateway
+      PORT: "8000"
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
+    depends_on: [identity-service, appointment-service, orchestrator-agent, jaeger]
+
+  identity-service:
+    build: { context: ., args: { SERVICE_MODULE: "services.identity.app.main:app", PORT: "8001" } }
+    environment: { SERVICE_NAME: identity-service, PORT: "8001", REDIS_URL: "redis://redis:6379/0", DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/identity_db", JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}", OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4317" }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  patient-service:
+    build: { context: ., args: { SERVICE_MODULE: "services.patient.app.main:app", PORT: "8002" } }
+    environment: { SERVICE_NAME: patient-service, PORT: "8002", REDIS_URL: "redis://redis:6379/0", DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/patient_db", JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}", OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4317" }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  doctor-staff-service:
+    build: { context: ., args: { SERVICE_MODULE: "services.doctor_staff.app.main:app", PORT: "8003" } }
+    environment: { SERVICE_NAME: doctor-staff-service, PORT: "8003", REDIS_URL: "redis://redis:6379/0", DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/doctor_db", JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}", OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4317" }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  appointment-service:
+    build: { context: ., args: { SERVICE_MODULE: "services.appointment.app.main:app", PORT: "8004" } }
+    environment: { SERVICE_NAME: appointment-service, PORT: "8004", REDIS_URL: "redis://redis:6379/0", DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/appointment_db", JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}", OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4317" }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  emr-service:
+    build: { context: ., args: { SERVICE_MODULE: "services.emr.app.main:app", PORT: "8005" } }
+    environment: { SERVICE_NAME: emr-service, PORT: "8005", REDIS_URL: "redis://redis:6379/0", DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/emr_db", JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}", OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4317" }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  lab-service:
+    build: { context: ., args: { SERVICE_MODULE: "services.lab.app.main:app", PORT: "8006" } }
+    environment: { SERVICE_NAME: lab-service, PORT: "8006", REDIS_URL: "redis://redis:6379/0", DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/lab_db", JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}", OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4317" }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  pharmacy-service:
+    build: { context: ., args: { SERVICE_MODULE: "services.pharmacy.app.main:app", PORT: "8007" } }
+    environment: { SERVICE_NAME: pharmacy-service, PORT: "8007", REDIS_URL: "redis://redis:6379/0", DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/pharmacy_db", JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}", OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4317" }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  billing-service:
+    build: { context: ., args: { SERVICE_MODULE: "services.billing.app.main:app", PORT: "8008" } }
+    environment: { SERVICE_NAME: billing-service, PORT: "8008", REDIS_URL: "redis://redis:6379/0", DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/billing_db", JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}", OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4317" }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  bed-ward-service:
+    build: { context: ., args: { SERVICE_MODULE: "services.bed_ward.app.main:app", PORT: "8009" } }
+    environment: { SERVICE_NAME: bed-ward-service, PORT: "8009", REDIS_URL: "redis://redis:6379/0", DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/bed_db", JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}", OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4317" }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  notification-service:
+    build: { context: ., args: { SERVICE_MODULE: "services.notification.app.main:app", PORT: "8010" } }
+    environment: { SERVICE_NAME: notification-service, PORT: "8010", REDIS_URL: "redis://redis:6379/0", DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/notification_db", JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}", OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4317" }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  orchestrator-agent:
+    build: { context: ., args: { SERVICE_MODULE: "agents.orchestrator.app.main:app", PORT: "8020" } }
+    environment:
+      SERVICE_NAME: orchestrator-agent
+      PORT: "8020"
+      REDIS_URL: "redis://redis:6379/0"
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
+      DOCTOR_URL: http://doctor-staff-service:8003
+      APPOINTMENT_URL: http://appointment-service:8004
+      AOAI_ENDPOINT: ${AOAI_ENDPOINT:-}
+      AOAI_API_KEY: ${AOAI_API_KEY:-}
+      CHAT_DEPLOYMENT: ${CHAT_DEPLOYMENT:-gpt-5-nano}
+      FOUNDRY_PROJECT_ENDPOINT: ${FOUNDRY_PROJECT_ENDPOINT:-}
+      FOUNDRY_AGENT_ID: ${FOUNDRY_AGENT_ID:-}
+    depends_on: [redis, jaeger]
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    ports: ["9093:9093"]
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports: ["9090:9090"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+    depends_on: [alertmanager]
+
+  grafana:
+    image: grafana/grafana:latest
+    ports: ["3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on: [prometheus]

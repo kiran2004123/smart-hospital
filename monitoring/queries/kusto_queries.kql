@@ -1,0 +1,45 @@
+// 1. Failure rate per service
+AppRequests
+| where TimeGenerated > ago(24h)
+| summarize total = count(), failed = countif(Success == false) by bin(TimeGenerated, 15m), AppRoleName
+| extend failure_rate = todouble(failed) / total
+| render timechart
+
+// 2. p95 latency by operation
+AppRequests
+| where TimeGenerated > ago(6h)
+| summarize p95_ms = percentile(DurationMs, 95), calls = count() by AppRoleName, Name
+| top 15 by p95_ms desc
+
+// 3. Follow one business flow across services
+AppTraces
+| where tostring(Properties.correlation_id) == 'c-8841'
+| project TimeGenerated, AppRoleName, SeverityLevel, Message
+| order by TimeGenerated asc
+
+// 4. Agent runs, blocks and approvals
+AppMetrics
+| where Name in ('sh.agent.runs', 'sh.agent.guardrail_blocks', 'sh.agent.approvals')
+| summarize total = sum(Sum) by Name, agent = tostring(Properties.agent), bin(TimeGenerated, 1h)
+
+// 5. Forbidden access attempts by role
+AppTraces
+| where Message has 'access.denied' and TimeGenerated > ago(24h)
+| summarize attempts = count() by tostring(Properties.user_role), AppRoleName
+| order by attempts desc
+
+// 6. Service Bus dead-letter messages
+AzureMetrics
+| where ResourceProvider == 'MICROSOFT.SERVICEBUS' and MetricName == 'DeadletteredMessages'
+| summarize max_dead = max(Maximum) by bin(TimeGenerated, 5m), Resource
+
+// 7. Top slowest dependencies
+AppDependencies
+| where TimeGenerated > ago(6h)
+| summarize p95_ms = percentile(DurationMs, 95), failures = countif(Success == false) by Target, Name
+| top 10 by p95_ms desc
+
+// 8. Approval wait delay by agent
+AppMetrics
+| where Name == 'sh.agent.approval_wait_ms'
+| summarize avg_wait_ms = avg(Sum / ItemCount) by agent = tostring(Properties.agent)

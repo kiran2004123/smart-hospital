@@ -1,0 +1,7 @@
+{
+  "name": "clinical_docs",
+  "description": "Drafts encounter and discharge summaries from recorded data for doctor approval.",
+  "autonomy_level": "L2",
+  "protocol": "A2A/1.0",
+  "endpoint": "/a2a/clinical_docs/tasks"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "pharmacy_safety",
+  "description": "Checks drug interactions, allergies, dose ranges, and stock with KB citations.",
+  "autonomy_level": "L1",
+  "protocol": "A2A/1.0",
+  "endpoint": "/a2a/pharmacy_safety/tasks"
+}
