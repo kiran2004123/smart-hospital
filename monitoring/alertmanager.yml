@@ -8,7 +8,7 @@ route:
   group_interval: 1m
   repeat_interval: 1h
   routes:
-    - matchers: ['severity="critical"']
+    - matchers: ['severity="sev1"']
       receiver: smarthospital-oncall
       group_wait: 0s
       repeat_interval: 15m

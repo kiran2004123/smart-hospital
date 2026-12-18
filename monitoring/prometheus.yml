@@ -28,3 +28,11 @@ scrape_configs:
           - bed-ward-service:8009
           - notification-service:8010
           - orchestrator-agent:8020
+
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  - job_name: redis
+    static_configs:
+      - targets: ["redis-exporter:9121"]

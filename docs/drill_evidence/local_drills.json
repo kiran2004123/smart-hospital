@@ -1,0 +1,71 @@
+{
+  "drill_1_dependency_outage": {
+    "started": "2026-12-18T04:35:11+00:00",
+    "before": [
+      "200",
+      "200",
+      "200"
+    ],
+    "during_outage": [
+      {
+        "result": "504 DEP_TIMEOUT",
+        "ms": 3301.9
+      },
+      {
+        "result": "504 DEP_TIMEOUT",
+        "ms": 3255.1
+      },
+      {
+        "result": "503 DEP_UNAVAILABLE",
+        "ms": 0.1
+      },
+      {
+        "result": "503 DEP_UNAVAILABLE",
+        "ms": 0.0
+      },
+      {
+        "result": "503 DEP_UNAVAILABLE",
+        "ms": 0.0
+      },
+      {
+        "result": "503 DEP_UNAVAILABLE",
+        "ms": 0.0
+      }
+    ],
+    "breaker_open": true,
+    "after_recovery": [
+      "200",
+      "200",
+      "200"
+    ],
+    "recovery_seconds": 5.45,
+    "finished": "2026-12-18T04:35:28+00:00"
+  },
+  "drill_5_event_pipeline_outage": {
+    "started": "2026-12-18T04:35:29+00:00",
+    "5a_consumer_outage": {
+      "published_while_down": 20,
+      "delivered_after_restart": 20,
+      "lost": 0,
+      "drain_seconds": 0.1
+    },
+    "5b_poison_event": {
+      "delivery_attempts": [
+        1,
+        2,
+        3
+      ],
+      "dead_lettered": 1,
+      "seconds_to_dlq": 12.8
+    },
+    "5c_broker_outage": {
+      "published_while_down": 0,
+      "pending_while_down": 5,
+      "published_after_recovery": 5,
+      "pending_after_recovery": 0,
+      "stream_length_after": 5,
+      "recovery_seconds": 4.07
+    },
+    "finished": "2026-12-18T04:35:54+00:00"
+  }
+}

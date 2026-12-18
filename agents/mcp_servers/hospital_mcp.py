@@ -1,19 +1,31 @@
 """Curated MCP Server exposing hospital tools backed by real microservices and role/confirmation checks."""
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
+import contextvars
+import functools
 import os
 from typing import Any
+
 import httpx
+from mcp.types import ToolAnnotations
 
 from common.logging import correlation_id_ctx, trace_id_ctx
 from common.service_client import call_service
 from data.seed_synthetic import DRUGS, LAB_TESTS
 
-try:
-    from mcp.server.fastmcp import FastMCP
-    mcp = FastMCP("smart-hospital-mcp")
-except Exception:
-    mcp = None
+try:  # mcp >= 2 (MCPServer); fall back to the 1.x FastMCP name
+    from mcp.server.mcpserver import MCPServer as _MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
+except ImportError:  # pragma: no cover - mcp 1.x
+    from mcp.server.fastmcp import FastMCP as _MCPServer
+    from mcp.server.fastmcp.exceptions import ToolError
+
+mcp = _MCPServer(
+    "smart-hospital-mcp",
+    instructions="Curated hospital tools. Read tools are side-effect free; write tools need confirmation or prior human approval.",
+)
 
 
 def _outbound_headers(auth_header: str = "") -> dict[str, str]:
@@ -199,11 +211,56 @@ def send_notification_tool(patient_id: str, message: str, template: str, auth_he
     return r.json()
 
 
-if mcp is not None:
-    mcp.tool()(get_encounter_tool)
-    mcp.tool()(bed_occupancy_tool)
-    mcp.tool()(low_stock_tool)
-    mcp.tool()(save_summary_tool)
-    mcp.tool()(send_notification_tool)
-    mcp.tool()(search_slots_tool)
-    mcp.tool()(book_appointment_tool)
+# ------------------------------------------------------------------ MCP registration
+READ_ONLY_TOOLS = [search_slots_tool, check_pharmacy_safety_tool, check_lab_value_tool, get_encounter_tool,
+                   bed_occupancy_tool, low_stock_tool]
+WRITE_TOOLS = [book_appointment_tool, save_summary_tool, send_notification_tool]
+
+
+def _as_mcp_tool(fn):
+    """Business errors (slot not free, service refused) reach the MCP client as a readable tool error."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except (ValueError, PermissionError) as exc:
+            raise ToolError(str(exc)) from exc
+    return wrapper
+
+
+for _fn in READ_ONLY_TOOLS:
+    mcp.tool(name=_fn.__name__, annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))(_as_mcp_tool(_fn))
+for _fn in WRITE_TOOLS:
+    mcp.tool(name=_fn.__name__, annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False))(_as_mcp_tool(_fn))
+
+
+def call_mcp_tool(tool_name: str, arguments: dict[str, Any]) -> Any:
+    """Call a tool through the MCP protocol (MCP client session -> MCP server), as the agents do."""
+    from mcp import Client
+
+    async def _run():
+        async with Client(mcp) as client:
+            return await client.call_tool(tool_name, arguments)
+
+    try:
+        asyncio.get_running_loop()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:  # already inside an event loop
+            result = pool.submit(contextvars.copy_context().run, asyncio.run, _run()).result()
+    except RuntimeError:
+        result = asyncio.run(_run())
+    if result.is_error:
+        raise ValueError(" ".join(getattr(c, "text", "") for c in result.content) or f"MCP tool {tool_name} failed")
+    sc = result.structured_content
+    return sc["result"] if isinstance(sc, dict) and set(sc) == {"result"} else sc
+
+
+@mcp.custom_route("/health", methods=["GET"])
+async def health(_request):  # container health check
+    from starlette.responses import JSONResponse
+    return JSONResponse({"status": "ok", "service": "hospital-mcp", "tools": len(READ_ONLY_TOOLS) + len(WRITE_TOOLS)})
+
+
+if __name__ == "__main__":  # standalone MCP server: streamable HTTP on :8030/mcp (internal network only)
+    import uvicorn
+
+    uvicorn.run(mcp.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=int(os.getenv("PORT", "8030")))

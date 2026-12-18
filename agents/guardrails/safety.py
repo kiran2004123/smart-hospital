@@ -54,11 +54,20 @@ AGENT_TOOL_ALLOWLIST: dict[str, set[str]] = {
     "concierge": {"search_slots", "book_appointment", "reschedule", "cancel", "get_patient_contact"},
     "triage": {"get_vitals", "get_allergies", "create_triage_note"},
     "clinical_docs": {"get_encounter", "get_orders", "get_results", "save_summary_draft"},
-    "lab_results": {"get_result", "get_reference_range", "notify_doctor", "save_explanation_draft"},
-    "pharmacy_safety": {"get_prescription", "get_allergies", "check_stock"},
+    "lab_results": {"get_result", "get_reference_range", "notify_doctor", "save_explanation_draft", "send_patient_message"},
+    "pharmacy_safety": {"get_prescription", "get_allergies", "check_stock", "check_interactions", "send_patient_message"},
     "billing_insurance": {"get_invoice", "get_charges", "precheck_claim"},
     "operations": {"query_metrics", "get_occupancy", "get_waiting_times", "get_stock_alerts"},
 }
+
+
+class ToolNotAllowedError(PermissionError):
+    """Raised when an agent tries to call a tool outside its allowlist (least privilege)."""
+
+
+def assert_tool_allowed(agent_name: str, tool_name: str) -> None:
+    if tool_name not in AGENT_TOOL_ALLOWLIST.get(agent_name, set()):
+        raise ToolNotAllowedError(f"Agent '{agent_name}' is not allowed to call tool '{tool_name}'")
 
 
 def detect_red_flags(text: str) -> list[str]:

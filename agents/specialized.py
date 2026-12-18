@@ -1,14 +1,16 @@
 """BaseAgent + 7 Specialised AI Agents with telemetry, guardrails, RAG, MCP tools, and A2A cards."""
 from __future__ import annotations
 
+import inspect
 import os
 import time
 from typing import Any
 
 from pydantic import BaseModel
 
-from agents.guardrails.safety import sanitize_output_no_diagnosis
+from agents.guardrails.safety import ToolNotAllowedError, assert_tool_allowed, sanitize_output_no_diagnosis
 from agents.mcp_servers.hospital_mcp import (
+    call_mcp_tool,
     bed_occupancy_tool,
     get_encounter_tool,
     book_appointment_tool,
@@ -80,8 +82,9 @@ class BaseHospitalAgent:
             "name": self.name,
             "description": self.description,
             "autonomy_level": self.autonomy_level,
-            "protocol": "A2A/1.0",
-            "endpoint": f"/a2a/{self.name}/tasks",
+            "protocol": "A2A JSON-RPC 2.0 (message/send)",
+            "endpoint": f"/a2a/{self.name}",
+            "agent_card": "/.well-known/agent-card.json",
         }
 
     def run(self, query: str, context: dict[str, Any]) -> AgentResponse:
@@ -103,6 +106,18 @@ class BaseHospitalAgent:
     def _execute(self, query: str, context: dict[str, Any]) -> AgentResponse:
         raise NotImplementedError
 
+    def tool(self, tool_name: str, fn, *args, **kwargs):
+        """Every tool call goes through the agent's allowlist (least privilege); blocked calls are counted."""
+        try:
+            assert_tool_allowed(self.name, tool_name)
+        except ToolNotAllowedError:
+            SH_AGENT_GUARDRAIL_BLOCKS.labels(self.name, "tool_not_allowed").inc()
+            raise
+        if os.getenv("AGENT_TOOLS_VIA_MCP", "1") == "1":
+            arguments = dict(inspect.signature(fn).bind(*args, **kwargs).arguments)
+            return call_mcp_tool(fn.__name__, arguments)  # MCP client -> smart-hospital-mcp server
+        return fn(*args, **kwargs)
+
 
 class AppointmentConciergeAgent(BaseHospitalAgent):
     name = "concierge"
@@ -118,12 +133,12 @@ class AppointmentConciergeAgent(BaseHospitalAgent):
             return AgentResponse(agent=self.name, autonomy_level=self.autonomy_level, message=llm_ans or kb_text, citations=citations)
 
         dept = "Dermatology" if "skin" in query.lower() or "derm" in query.lower() else "General Medicine"
-        slots = search_slots_tool(dept)
+        slots = self.tool("search_slots", search_slots_tool, dept)
         confirmed = bool(context.get("confirmed", False))
         patient_id = context.get("patient_id", "PAT-1001")
         if confirmed and slots:
             chosen = next((s for s in slots if s["slot_id"] == context.get("slot_id")), slots[0])
-            booked = book_appointment_tool(
+            booked = self.tool("book_appointment", book_appointment_tool,
                 chosen["slot_id"],
                 patient_id,
                 confirmed=True,
@@ -188,7 +203,7 @@ class ClinicalDocumentationAgent(BaseHospitalAgent):
 
     def _execute(self, query: str, context: dict[str, Any]) -> AgentResponse:
         enc_id = context.get("encounter_id", "ENC-1001")
-        record = get_encounter_tool(enc_id, context.get("auth_header", ""))
+        record = self.tool("get_encounter", get_encounter_tool, enc_id, context.get("auth_header", ""))
         if record:
             vitals = ", ".join(f"{k}={v}" for k, v in record.get("vitals", {}).items()) or "not recorded"
             summary = (
@@ -228,7 +243,7 @@ class LabResultsAgent(BaseHospitalAgent):
                 citations=["[kb-lab-guidance]"],
             )
         val = float(context["value"])
-        res = check_lab_value_tool(code, val)
+        res = self.tool("get_reference_range", check_lab_value_tool, code, val)
         if res.get("critical"):
             return AgentResponse(
                 agent=self.name,
@@ -259,10 +274,10 @@ class PharmacySafetyAgent(BaseHospitalAgent):
         allergies = context.get("allergies")
         allergy_source = "request"
         if allergies is None:
-            record = get_encounter_tool(context.get("encounter_id", ""), context.get("auth_header", ""))
+            record = self.tool("get_allergies", get_encounter_tool, context.get("encounter_id", ""), context.get("auth_header", ""))
             allergies = record.get("allergies", []) if record else []
             allergy_source = "emr-service" if record else "none recorded"
-        res = check_pharmacy_safety_tool(drugs, allergies)
+        res = self.tool("check_interactions", check_pharmacy_safety_tool, drugs, allergies)
         msg = "; ".join(res["warnings"]) if res["warnings"] else "No interaction or allergy conflicts detected."
         return AgentResponse(
             agent=self.name,
@@ -321,7 +336,7 @@ class OperationsAgent(BaseHospitalAgent):
         occ = context.get("bed_occupancy")
         source = context.get("occupancy_source", "request")
         if occ is None:
-            live = bed_occupancy_tool(context.get("auth_header", ""))
+            live = self.tool("get_occupancy", bed_occupancy_tool, context.get("auth_header", ""))
             occ, source = (live["occupancy"], "bed-ward-service") if live else (0.0, "unavailable")
         wait_min = context.get("opd_wait_min")
         wait_txt = f"{wait_min}m" if wait_min is not None else "not measured"

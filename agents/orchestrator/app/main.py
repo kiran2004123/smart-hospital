@@ -17,8 +17,10 @@ from agents.guardrails.safety import (
     detect_prompt_injection,
     detect_red_flags,
 )
+from agents.a2a import router as a2a_router, send_a2a_message
+from agents.guardrails.safety import assert_tool_allowed
 from agents.mcp_servers.hospital_mcp import bed_occupancy_tool, low_stock_tool, save_summary_tool, send_notification_tool
-from agents.specialized import AGENTS
+from agents.specialized import AGENTS, AgentResponse
 from common.auth import CurrentUser, get_current_user, require_role
 from common.errors import ErrorCode, PlatformError
 from common.logging import log_event, pseudonymise_patient_id
@@ -27,6 +29,7 @@ from common.telemetry import SH_AGENT_APPROVALS, SH_AGENT_GUARDRAIL_BLOCKS
 
 SERVICE_NAME = "orchestrator-agent"
 app = create_service_app(SERVICE_NAME, title="Smart Hospital Orchestrator Agent")
+app.include_router(a2a_router)  # A2A agent card + JSON-RPC message/send
 checkpointer = MemorySaver()
 
 
@@ -135,6 +138,10 @@ def execute_node(state: OrchestratorState) -> OrchestratorState:
     auth = state.get("approver_auth", "")
     action = proposed.get("action", "")
     try:
+        tool_for_action = {"save_summary_draft": "save_summary_draft", "release_explanation": "send_patient_message",
+                           "hold_prescription": "send_patient_message"}
+        if action in tool_for_action:
+            assert_tool_allowed(agent_name, tool_for_action[action])
         # the action runs with the approver's own token, so the target service checks their role again
         if agent_name == "clinical_docs" and action == "save_summary_draft" and proposed.get("summary"):
             outcome = save_summary_tool(proposed["encounter_id"], proposed["summary"], auth)
@@ -327,15 +334,23 @@ def get_preferences(patient_id: str, _user: CurrentUser = Depends(get_current_us
 @app.post("/v1/agent/chains/discharge")
 def sequential_discharge_chain(
     req: DischargeChainRequest,
+    request: Request,
     _user: CurrentUser = Depends(require_role("doctor", "nurse", "administrator")),
 ) -> dict:
-    """Sequential chain (Section 5.2): Clinical Documentation -> Billing -> Notification."""
-    step1 = AGENTS["clinical_docs"].run("Draft discharge summary", {"encounter_id": req.encounter_id})
-    step2 = AGENTS["billing_insurance"].run("Precheck claim", {"has_discharge_summary": True, "policy_number": req.policy_number})
+    """Sequential chain (Section 5.2): Clinical Documentation -> Billing -> Notification, handed off over A2A."""
+    auth = request.headers.get("authorization", "")
+    task1 = send_a2a_message("clinical_docs", "Draft discharge summary", {"encounter_id": req.encounter_id}, auth)
+    step1 = AgentResponse(**task1["artifacts"][0]["parts"][0]["data"])
+    has_summary = bool(step1.proposed_action.get("source_found"))
+    task2 = send_a2a_message("billing_insurance", "Precheck claim",
+                             {"has_discharge_summary": has_summary, "policy_number": req.policy_number}, auth)
+    step2 = AgentResponse(**task2["artifacts"][0]["parts"][0]["data"])
     pref = LONG_TERM_PREFS.get(pseudonymise_patient_id(req.patient_id), {"reminder_channel": "sms"})
     step3 = {"channel": pref["reminder_channel"], "status": "queued_after_approval"}
     return {
         "chain": ["clinical_docs", "billing_insurance", "notification"],
+        "a2a_tasks": [{"agent": "clinical_docs", "task_id": task1["id"], "state": task1["status"]["state"]},
+                      {"agent": "billing_insurance", "task_id": task2["id"], "state": task2["status"]["state"]}],
         "clinical_docs": step1.model_dump(),
         "billing_insurance": step2.model_dump(),
         "notification": step3,

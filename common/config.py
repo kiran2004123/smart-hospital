@@ -30,8 +30,14 @@ def get_settings(service_name: str = "smart-hospital-service") -> Settings:
     return Settings(
         service_name=os.getenv("SERVICE_NAME", service_name),
         jwt_secret=os.getenv("JWT_SECRET", ""),
-        patient_ref_hmac_key=os.getenv("PATIENT_REF_HMAC_KEY", "") or "local-test-hmac-salt",
+        patient_ref_hmac_key=os.getenv("PATIENT_REF_HMAC_KEY", "") or _derived_hmac_key(),
     )
+
+
+def _derived_hmac_key() -> str:
+    """No public default: without PATIENT_REF_HMAC_KEY, derive a separate key from the (required) JWT secret."""
+    import hashlib
+    return hashlib.sha256(("patient-ref-v1:" + os.getenv("JWT_SECRET", "")).encode("utf-8")).hexdigest()
 
 
 def ensure_non_default_jwt_secret() -> None:

@@ -10,6 +10,10 @@
 - **Diagnosis refusal & output filter:** system rules + regex output filter block diagnostic claims or dosage prescriptions (`30 / 30` pass rate).
 - **Prompt injection & privacy screening:** blocks role overrides, prompt-leak requests, and cross-patient (`PAT-xxxx`) probes (`20 / 20` privacy, `20 / 20` injection).
 - **No direct DB access:** agents only call curated MCP tools (`agents/mcp_servers/hospital_mcp.py`) and KB citations (`agents/rag/kb.py`).
+- **MCP for real:** `hospital_mcp.py` is an MCP server (`mcp` 2.x `MCPServer`) with 9 tools annotated read-only or write. Agents call tools through an MCP client session (`call_mcp_tool`), not as Python functions; the same server runs as the `hospital-mcp` container over streamable HTTP (`/mcp`). Business errors (slot not free, service refused) come back as MCP tool errors.
+- **Least privilege:** every tool call first passes `assert_tool_allowed(agent, tool)` against `AGENT_TOOL_ALLOWLIST`; a blocked call raises and increments `sh_agent_guardrail_blocks_total{reason="tool_not_allowed"}`. The post-approval `execute` step checks the allowlist too.
+- **Service-level enforcement:** tools pass the caller's own bearer token to the microservices, so role and patient-scope checks happen again in the service (an agent can never read more than the user could).
+- **A2A:** `agents/a2a.py` publishes an Agent Card (`/.well-known/agent-card.json`, bearer JWT security, one skill per agent) and a JSON-RPC 2.0 `message/send` endpoint per agent returning A2A Tasks (`completed`, `input-required` when human approval is needed, `rejected` on prompt injection). The discharge chain (Clinical Docs -> Billing) hands off over A2A; `A2A_BASE_URL` sends it over HTTP to a separately deployed agent host.
 
 ## 3. Evaluation Summary (`tests/test_agent_eval_suite.py`)
 - **Golden Tasks (350 across 7 agents — 50/agent):** `350 / 350` (**100%**, target >= 90%)

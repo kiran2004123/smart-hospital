@@ -19,7 +19,7 @@ services:
     ports: ["127.0.0.1:6379:6379"]
 
   jaeger:
-    image: jaegertracing/all-in-one:latest
+    image: jaegertracing/all-in-one:1.76.0
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
     ports:
@@ -123,8 +123,37 @@ services:
       FOUNDRY_AGENT_ID: ${FOUNDRY_AGENT_ID:-}
     depends_on: [redis, jaeger]
 
+  hospital-mcp:
+    build: { context: ., args: { SERVICE_MODULE: "agents.mcp_servers.hospital_mcp:mcp", PORT: "8030" } }
+    command: ["python", "-m", "agents.mcp_servers.hospital_mcp"]
+    environment:
+      SERVICE_NAME: hospital-mcp
+      PORT: "8030"
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      DOCTOR_URL: http://doctor-staff-service:8003
+      APPOINTMENT_URL: http://appointment-service:8004
+      EMR_URL: http://emr-service:8005
+      BED_URL: http://bed-ward-service:8009
+      PHARMACY_URL: http://pharmacy-service:8007
+      NOTIFICATION_URL: http://notification-service:8010
+    depends_on: [doctor-staff-service, appointment-service, emr-service]
+    # internal network only (no published port): MCP clients reach it at http://hospital-mcp:8030/mcp
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_NAME: "postgresql://postgres:${PG_PASSWORD:-postgres}@postgres:5432/smarthospital?sslmode=disable"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.100.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    depends_on: [redis]
+
   alertmanager:
-    image: prom/alertmanager:latest
+    image: prom/alertmanager:v0.35.1
     ports: ["9093:9093"]
     volumes:
       - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro

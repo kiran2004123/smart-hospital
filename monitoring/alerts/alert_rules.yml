@@ -52,10 +52,18 @@ groups:
 
       # 8. Database pressure (Sev 3)
       - alert: DatabasePressureHigh
-        expr: rate(process_cpu_seconds_total[1m]) > 0.85
-        for: 10m
+        expr: (sum(pg_stat_activity_count) / max(pg_settings_max_connections)) > 0.8 or pg_up == 0
+        for: 5m
         labels: { severity: sev3 }
-        annotations: { summary: "High CPU / database pressure on {{ $labels.instance }}" }
+        annotations: { summary: "PostgreSQL connections above 80% of max_connections (or database down)" }
+
+      # 8b. Event broker pressure (Sev 2): Redis Streams broker down or memory near its limit
+      - alert: EventBrokerDown
+        expr: redis_up == 0
+        for: 1m
+        labels: { severity: sev2 }
+        annotations: { summary: "Event broker (Redis) unreachable - outbox rows will queue until it returns" }
+
 
       # 9. LLM throttling (Sev 3)
       - alert: LLMThrottling
